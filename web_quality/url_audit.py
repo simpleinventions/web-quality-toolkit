@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urljoin
 from . import audit_html
 from .robots import robots_report, AI_AGENTS
 from .publication import sitemap_report, publication_report, validate_expected
+from .extended import llms_report
 
 MAX_BYTES = 500_000
 _slots = threading.BoundedSemaphore(2)
@@ -60,8 +61,8 @@ class PinnedHTTPS(http.client.HTTPSConnection):
 def _inspect_url(url, expect_indexable=True, min_images=0, mode='html'):
     """Fetch public HTTPS HTML with at most three validated redirects."""
     host, page_path = parse_url(url)
-    if mode in ("robots", "ai"):
-        url = "https://" + host + "/robots.txt"
+    if mode in ("robots", "ai", "llms"):
+        url = "https://" + host + ("/llms.txt" if mode == "llms" else "/robots.txt")
     if not _slots.acquire(blocking=False):
         raise ValueError("URL inspection busy; retry later")
     conn = None
@@ -75,7 +76,7 @@ def _inspect_url(url, expect_indexable=True, min_images=0, mode='html'):
             host, path = parse_url(current)
             ip = public_ipv4(host)
             conn = PinnedHTTPS(host, ip, 3)
-            conn.request("GET", path, headers={"User-Agent": "SI-Web-Quality/0.1", "Accept": {"sitemap": "application/xml, text/xml", "robots": "text/plain", "ai": "text/plain"}.get(mode, "text/html"), "Accept-Encoding": "identity", "Connection": "close"})
+            conn.request("GET", path, headers={"User-Agent": "SI-Web-Quality/0.1", "Accept": {"sitemap": "application/xml, text/xml", "robots": "text/plain", "ai": "text/plain", "llms": "text/plain, text/markdown"}.get(mode, "text/html"), "Accept-Encoding": "identity", "Connection": "close"})
             response = conn.getresponse()
             if response.status not in (301, 302, 303, 307, 308):
                 break
@@ -98,7 +99,7 @@ def _inspect_url(url, expect_indexable=True, min_images=0, mode='html'):
             return {"status": "unknown", "http_status": response.status, "final_url": current, "reason": "No successful robots.txt response; crawler-specific error handling varies"}
         if response.status != 200:
             return {"status": "not_audited", "http_status": response.status, "reason": "Only HTTP 200 is audited", "redirect_count": len(redirects)}
-        allowed_types = {"robots": ("text/plain",), "ai": ("text/plain",), "sitemap": ("application/xml", "text/xml", "application/octet-stream")}.get(mode, ("text/html", "application/xhtml+xml"))
+        allowed_types = {"robots": ("text/plain",), "ai": ("text/plain",), "llms": ("text/plain", "text/markdown"), "sitemap": ("application/xml", "text/xml", "application/octet-stream")}.get(mode, ("text/html", "application/xhtml+xml"))
         if response.headers.get_content_type() not in allowed_types:
             raise ValueError("Unexpected response content type")
         if response.getheader("Content-Encoding", "identity").lower() != "identity":
@@ -116,6 +117,10 @@ def _inspect_url(url, expect_indexable=True, min_images=0, mode='html'):
             data.extend(chunk)
             if len(data) > MAX_BYTES:
                 raise ValueError("Response exceeds 500 KB")
+        if mode == "llms":
+            report = llms_report(data.decode("utf-8", errors="strict"))
+            report.update(http_status=response.status, final_url=current, redirect_count=len(redirects))
+            return report
         if mode == "sitemap":
             report = sitemap_report(data)
             report.update(http_status=response.status, final_url=current, redirect_count=len(redirects))
@@ -179,6 +184,9 @@ def inspect_robots(url):
 
 def inspect_ai_accessibility(url):
     return _run_worker(url, mode="ai")
+
+def inspect_llms_txt(url):
+    return _run_worker(url, mode="llms")
 
 def inspect_sitemap(url):
     return _run_worker(url, mode="sitemap")
