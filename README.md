@@ -38,6 +38,21 @@ Public endpoint: `https://mcp.simpleinventions.tech/seo/mcp` (Streamable HTTP).
 | `inspect_sitemap` | Inspect a single uncompressed XML sitemap or sitemap index |
 | `verify_publication` | Compare published HTML with expected metadata |
 
+### Extended static tools
+
+| Tool | Arguments |
+| --- | --- |
+| `inspect_structured_data` | `html` |
+| `inspect_hreflang` | `html` |
+| `inspect_social_metadata` | `html` |
+| `inspect_accessibility` | `html` |
+| `inspect_content` | `html` |
+| `audit_page` | `html` |
+| `compare_pages` | `before_html`, `after_html` |
+| `inspect_llms_txt` | `url` |
+
+Static tools accept up to 500 KB of UTF-8 HTML (combined for comparisons). The extended tools report observations, not proof of WCAG compliance, rich result eligibility, ranking, or AI citations. The llms.txt tool fetches the origin root file with the same network restrictions as other remote tools. Linked resources are not fetched.
+
 All network tools accept a `url` parameter. Robots tools evaluate the requested page path against the origin's `/robots.txt`. A non-200 response is reported as unknown, not as permission to crawl. These checks do not establish actual access or AI citations.
 
 Self-hosting: `python -m web_quality.http_server` binds to localhost by default. Network tools are disabled unless `MCP_ENABLE_URL_AUDIT=1`. Set `MCP_DENY_IPS` to operator-owned public IP addresses and configure independent outbound network restrictions before enabling them. Shared limits: public IPv4 HTTPS on port 443, validated redirects (max three), 500 KB body limit, two concurrent workers, 12-second worker timeout. No independent security audit has been completed.
