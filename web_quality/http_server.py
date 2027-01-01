@@ -25,6 +25,15 @@ def inspect_html(html: str, expect_indexable: bool = True, min_images: int = 0) 
         raise ValueError("HTML exceeds 500 KB")
     return audit_html(html, expect_indexable, min_images)
 
+# Disabled by default until the operator validates network safety.
+if os.environ.get("MCP_ENABLE_URL_AUDIT") == "1":
+    from .url_audit import inspect_url as audit_url
+
+    @mcp.tool()
+    def inspect_url(url: str, expect_indexable: bool = True, min_images: int = 0) -> dict:
+        """Fetch and audit a public HTTPS HTML page. No redirects or private addresses."""
+        return audit_url(url, expect_indexable, min_images)
+
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request):
     return JSONResponse({
