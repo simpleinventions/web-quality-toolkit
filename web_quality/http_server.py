@@ -31,7 +31,7 @@ if os.environ.get("MCP_ENABLE_URL_AUDIT") == "1":
 
     @mcp.tool()
     def inspect_url(url: str, expect_indexable: bool = True, min_images: int = 0) -> dict:
-        """Fetch and audit a public HTTPS HTML page. No redirects or private addresses."""
+        """Fetch and audit a public HTTPS HTML page. Up to three validated redirects; no private addresses."""
         return audit_url(url, expect_indexable, min_images)
 
 @mcp.custom_route("/health", methods=["GET"])
