@@ -6,6 +6,9 @@ import re
 import socket
 import ssl
 import threading
+import subprocess
+import sys
+import json
 import time
 from urllib.parse import urlsplit, urljoin
 from . import audit_html
@@ -52,7 +55,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raw.close()
             raise
 
-def inspect_url(url, expect_indexable=True, min_images=0):
+def _inspect_url(url, expect_indexable=True, min_images=0):
     """Fetch public HTTPS HTML with at most three validated redirects."""
     parse_url(url)
     if not _slots.acquire(blocking=False):
@@ -109,6 +112,7 @@ def inspect_url(url, expect_indexable=True, min_images=0):
         audit = audit_html(data.decode(charset, errors="replace"), expect_indexable, min_images)
         audit["http_status"] = response.status
         audit["redirect_count"] = len(redirects)
+        audit["final_url"] = current
         audit["x_robots_tag"] = response.headers.get_all("X-Robots-Tag", [])
         audit["scope"] += "; fetched HTTPS HTML; X-Robots-Tag reported but not evaluated"
         return audit
@@ -116,3 +120,40 @@ def inspect_url(url, expect_indexable=True, min_images=0):
         if conn is not None:
             conn.close()
         _slots.release()
+
+# The public wrapper uses a child process so DNS resolution and slow HTTP
+# headers cannot hold a server thread indefinitely.
+_worker_slots = threading.BoundedSemaphore(2)
+
+def inspect_url(url, expect_indexable=True, min_images=0):
+    parse_url(url)
+    if type(min_images) is not int or min_images < 0:
+        raise ValueError("min_images must be a nonnegative integer")
+    if not _worker_slots.acquire(blocking=False):
+        raise ValueError("URL inspection busy; retry later")
+    try:
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "web_quality.url_audit"],
+                input=json.dumps([url, expect_indexable, min_images]),
+                text=True, capture_output=True, timeout=12,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("URL inspection exceeded 12 seconds") from None
+        if result.returncode:
+            raise ValueError("URL inspection worker failed")
+        payload = json.loads(result.stdout)
+        if "error" in payload:
+            raise ValueError(payload["error"])
+        return payload["result"]
+    finally:
+        _worker_slots.release()
+
+if __name__ == "__main__":
+    try:
+        args = json.load(sys.stdin)
+        print(json.dumps({"result": _inspect_url(*args)}))
+    except (ValueError, OSError, http.client.HTTPException):
+        # Do not expose network exception details from the public endpoint.
+        print(json.dumps({"error": "URL blocked, unavailable, or outside audit limits"}))
