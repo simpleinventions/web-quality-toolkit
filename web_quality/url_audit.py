@@ -12,6 +12,7 @@ import json
 import time
 from urllib.parse import urlsplit, urljoin
 from . import audit_html
+from .robots import robots_report, AI_AGENTS
 
 MAX_BYTES = 500_000
 _slots = threading.BoundedSemaphore(2)
@@ -55,9 +56,11 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raw.close()
             raise
 
-def _inspect_url(url, expect_indexable=True, min_images=0):
+def _inspect_url(url, expect_indexable=True, min_images=0, mode='html'):
     """Fetch public HTTPS HTML with at most three validated redirects."""
-    parse_url(url)
+    host, page_path = parse_url(url)
+    if mode in ("robots", "ai"):
+        url = "https://" + host + "/robots.txt"
     if not _slots.acquire(blocking=False):
         raise ValueError("URL inspection busy; retry later")
     conn = None
@@ -87,10 +90,16 @@ def _inspect_url(url, expect_indexable=True, min_images=0):
             conn.close()
             conn = None
             current = target
+        if mode == "headers":
+            names = ("Content-Type", "Content-Length", "Content-Encoding", "X-Robots-Tag", "Cache-Control", "Strict-Transport-Security", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Link", "Vary")
+            return {"status": "observed", "http_status": response.status, "final_url": current, "redirect_count": len(redirects), "headers": {name.lower(): response.headers.get_all(name, []) for name in names}, "scope": "Selected response headers from a generic HTTPS GET; not a full security or indexing audit"}
+        if mode in ("robots", "ai") and response.status != 200:
+            return {"status": "unknown", "http_status": response.status, "final_url": current, "reason": "No successful robots.txt response; crawler-specific error handling varies"}
         if response.status != 200:
             return {"status": "not_audited", "http_status": response.status, "reason": "Only HTTP 200 is audited", "redirect_count": len(redirects)}
-        if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
-            raise ValueError("Response is not HTML")
+        allowed_types = ("text/plain",) if mode in ("robots", "ai") else ("text/html", "application/xhtml+xml")
+        if response.headers.get_content_type() not in allowed_types:
+            raise ValueError("Unexpected response content type")
         if response.getheader("Content-Encoding", "identity").lower() != "identity":
             raise ValueError("Compressed responses are not accepted")
         length = response.getheader("Content-Length")
@@ -106,6 +115,10 @@ def _inspect_url(url, expect_indexable=True, min_images=0):
             data.extend(chunk)
             if len(data) > MAX_BYTES:
                 raise ValueError("Response exceeds 500 KB")
+        if mode in ("robots", "ai"):
+            report = robots_report(data.decode("utf-8", errors="strict"), page_path, AI_AGENTS if mode == "ai" else ("Googlebot", "bingbot", "*"))
+            report.update(http_status=response.status, final_url=current, redirect_count=len(redirects))
+            return report
         charset = response.headers.get_content_charset() or "utf-8"
         if charset.lower() not in ("utf-8", "utf8", "ascii", "us-ascii", "iso-8859-1", "windows-1252"):
             raise ValueError("Unsupported HTML charset")
@@ -125,7 +138,7 @@ def _inspect_url(url, expect_indexable=True, min_images=0):
 # headers cannot hold a server thread indefinitely.
 _worker_slots = threading.BoundedSemaphore(2)
 
-def inspect_url(url, expect_indexable=True, min_images=0):
+def _run_worker(url, expect_indexable=True, min_images=0, mode='html'):
     parse_url(url)
     if type(min_images) is not int or min_images < 0:
         raise ValueError("min_images must be a nonnegative integer")
@@ -135,7 +148,7 @@ def inspect_url(url, expect_indexable=True, min_images=0):
         try:
             result = subprocess.run(
                 [sys.executable, "-m", "web_quality.url_audit"],
-                input=json.dumps([url, expect_indexable, min_images]),
+                input=json.dumps([url, expect_indexable, min_images, mode]),
                 text=True, capture_output=True, timeout=12,
                 check=False,
             )
@@ -149,6 +162,18 @@ def inspect_url(url, expect_indexable=True, min_images=0):
         return payload["result"]
     finally:
         _worker_slots.release()
+
+def inspect_url(url, expect_indexable=True, min_images=0):
+    return _run_worker(url, expect_indexable, min_images)
+
+def inspect_http_headers(url):
+    return _run_worker(url, mode="headers")
+
+def inspect_robots(url):
+    return _run_worker(url, mode="robots")
+
+def inspect_ai_accessibility(url):
+    return _run_worker(url, mode="ai")
 
 if __name__ == "__main__":
     try:
