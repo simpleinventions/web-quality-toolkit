@@ -28,7 +28,8 @@ def inspect_html(html: str, expect_indexable: bool = True, min_images: int = 0) 
 # Disabled by default until the operator validates network safety.
 if os.environ.get("MCP_ENABLE_URL_AUDIT") == "1":
     from .url_audit import (inspect_url as audit_url, inspect_http_headers as audit_headers,
-                            inspect_robots as audit_robots, inspect_ai_accessibility as audit_ai)
+                            inspect_robots as audit_robots, inspect_ai_accessibility as audit_ai,
+                            inspect_sitemap as audit_sitemap, verify_publication as audit_publication)
 
     @mcp.tool()
     def inspect_url(url: str, expect_indexable: bool = True, min_images: int = 0) -> dict:
@@ -49,6 +50,16 @@ if os.environ.get("MCP_ENABLE_URL_AUDIT") == "1":
     def inspect_ai_accessibility(url: str) -> dict:
         """Evaluate robots.txt policy for selected AI crawler tokens. Does not verify actual crawler access."""
         return audit_ai(url)
+
+    @mcp.tool()
+    def inspect_sitemap(url: str) -> dict:
+        """Inspect one uncompressed XML sitemap at its HTTPS URL. Does not crawl listed URLs."""
+        return audit_sitemap(url)
+
+    @mcp.tool()
+    def verify_publication(url: str, expected: dict) -> dict:
+        """Compare fetched HTML with expected title, description, canonical, html_lang, final_url, min_images or expect_indexable."""
+        return audit_publication(url, expected)
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request):
