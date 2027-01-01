@@ -1,0 +1,93 @@
+"""Bounded public HTTPS fetcher. No redirects, proxies, or private addresses."""
+import http.client
+import ipaddress
+import re
+import socket
+import ssl
+import threading
+import time
+from urllib.parse import urlsplit
+from . import audit_html
+
+MAX_BYTES = 500_000
+_slots = threading.BoundedSemaphore(2)
+
+def public_ipv4(host):
+    addresses = {item[4][0] for item in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)}
+    if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).is_multicast for a in addresses):
+        raise ValueError("Only public IPv4 destinations are allowed")
+    return sorted(addresses)[0]
+
+def parse_url(url):
+    if len(url) > 2048 or any(ord(c) <= 32 or ord(c) == 127 for c in url) or "\\" in url:
+        raise ValueError("Invalid URL")
+    u = urlsplit(url)
+    if u.scheme != "https" or not u.hostname or u.username is not None or u.password is not None or u.port not in (None, 443):
+        raise ValueError("Only HTTPS on port 443 without credentials is allowed")
+    host = u.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+    if len(host) > 253 or not re.fullmatch(r"[a-z0-9.-]+", host) or "." not in host:
+        raise ValueError("A public hostname is required")
+    # Reject numeric hosts and ambiguous numeric forms.
+    if not any(c.isalpha() for c in host.rsplit(".", 1)[-1]):
+        raise ValueError("IP literals are not accepted")
+    path = (u.path or "/") + ("?" + u.query if u.query else "")
+    if not path.isascii():
+        raise ValueError("Percent-encode non-ASCII URL paths")
+    return host, path
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    def __init__(self, host, ip, timeout):
+        super().__init__(host, 443, timeout=timeout, context=ssl.create_default_context())
+        self.ip = ip
+
+    def connect(self):
+        raw = socket.create_connection((self.ip, 443), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
+
+def inspect_url(url, expect_indexable=True, min_images=0):
+    """Fetch one public HTTPS HTML page; do not follow redirects."""
+    host, path = parse_url(url)
+    if not _slots.acquire(blocking=False):
+        raise ValueError("URL inspection busy; retry later")
+    conn = None
+    try:
+        deadline = time.monotonic() + 10
+        ip = public_ipv4(host)
+        conn = PinnedHTTPS(host, ip, 3)
+        conn.request("GET", path, headers={"User-Agent": "SI-Web-Quality/0.1", "Accept": "text/html", "Accept-Encoding": "identity", "Connection": "close"})
+        response = conn.getresponse()
+        if response.status != 200:
+            return {"status": "not_audited", "http_status": response.status, "reason": "Only HTTP 200 is audited; redirects are not followed"}
+        if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+            raise ValueError("Response is not HTML")
+        if response.getheader("Content-Encoding", "identity").lower() != "identity":
+            raise ValueError("Compressed responses are not accepted")
+        length = response.getheader("Content-Length")
+        if length is not None and (not length.isdecimal() or int(length) > MAX_BYTES):
+            raise ValueError("Response exceeds size limit or has invalid length")
+        data = bytearray()
+        while True:
+            if time.monotonic() > deadline:
+                raise TimeoutError("Fetch time budget exceeded")
+            chunk = response.read1(min(8192, MAX_BYTES + 1 - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+            if len(data) > MAX_BYTES:
+                raise ValueError("Response exceeds 500 KB")
+        charset = response.headers.get_content_charset() or "utf-8"
+        if charset.lower() not in ("utf-8", "utf8", "ascii", "us-ascii", "iso-8859-1", "windows-1252"):
+            raise ValueError("Unsupported HTML charset")
+        audit = audit_html(data.decode(charset, errors="replace"), expect_indexable, min_images)
+        audit["http_status"] = response.status
+        audit["x_robots_tag"] = response.headers.get_all("X-Robots-Tag", [])
+        audit["scope"] += "; fetched HTTPS HTML; X-Robots-Tag reported but not evaluated"
+        return audit
+    finally:
+        if conn is not None:
+            conn.close()
+        _slots.release()
