@@ -35,13 +35,25 @@ Public endpoint: `https://mcp.simpleinventions.tech/seo/mcp` (Streamable HTTP).
 | `inspect_http_headers` | Observe selected response headers |
 | `inspect_robots` | Evaluate robots.txt for Googlebot, bingbot and wildcard policy |
 | `inspect_ai_accessibility` | Evaluate robots.txt for selected AI crawler tokens |
+| `inspect_sitemap` | Inspect a single uncompressed XML sitemap or sitemap index |
+| `verify_publication` | Compare published HTML with expected metadata |
 
 All network tools accept a `url` parameter. Robots tools evaluate the requested page path against the origin's `/robots.txt`. A non-200 response is reported as unknown, not as permission to crawl. These checks do not establish actual access or AI citations.
 
 Self-hosting: `python -m web_quality.http_server` binds to localhost by default. Network tools are disabled unless `MCP_ENABLE_URL_AUDIT=1`. Set `MCP_DENY_IPS` to operator-owned public IP addresses and configure independent outbound network restrictions before enabling them. Shared limits: public IPv4 HTTPS on port 443, validated redirects (max three), 500 KB body limit, two concurrent workers, 12-second worker timeout. No independent security audit has been completed.
 
+### Publication verification example
+
+```json
+{"url":"https://example.com/","expected":{"title":"Example Domain","html_lang":"en","expect_indexable":true}}
+```
+
+Supported expected keys: title, description, canonical, html_lang, final_url, min_images, expect_indexable. Supply at least one. String comparisons are exact. Indexability checks are limited to observed generic meta robots and HTTP directives; scoped HTTP noindex directives are conservatively counted as blockers.
+
+For sitemap inspection, supply the sitemap XML URL explicitly. Only a single uncompressed XML document up to 500 KB is inspected. Child sitemaps and listed URLs are not fetched. DTDs and external entities are rejected.
+
 ## Limits and roadmap
 
-This is a static HTML preflight, not a crawler, a complete accessibility audit, or proof of indexing. Remote tools additionally observe selected headers and interpret robots.txt rules, but do not evaluate rendered content, image bytes, actual crawler access, or full protocol compliance. Future releases may add sitemap validation, hreflang and expected-versus-actual publication validation.
+This is a static HTML preflight, not a crawler, a complete accessibility audit, or proof of indexing. Remote tools additionally observe selected headers and interpret robots.txt rules, but do not evaluate rendered content, image bytes, actual crawler access, or full protocol compliance. Future releases may add recursive sitemap validation, hreflang, richer accessibility and structured-data checks.
 
 Contributions and reproducible bug reports are welcome. Do not include private HTML or credentials in issues.
