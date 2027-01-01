@@ -21,10 +21,27 @@ python -m pip install '.[mcp]'
 web-quality-mcp
 ```
 
-Configure a local stdio MCP client with command `web-quality-mcp` (or its absolute path). Tool `inspect_html` accepts HTML text, `expect_indexable` and `min_images`. No network requests or persistent storage. The optional MCP integration requires a client integration test before release.
+Configure a local stdio MCP client with command `web-quality-mcp` (or its absolute path). Tool `inspect_html` accepts HTML text, `expect_indexable` and `min_images`. Local stdio mode performs no network requests and uses no persistent storage.
+
+### Remote HTTP mode (experimental)
+
+Public endpoint: `https://mcp.simpleinventions.tech/seo/mcp` (Streamable HTTP).
+
+| Tool | Purpose |
+| --- | --- |
+| `ping` | Check availability |
+| `inspect_html` | Audit supplied HTML |
+| `inspect_url` | Fetch and audit a public HTTPS HTML page |
+| `inspect_http_headers` | Observe selected response headers |
+| `inspect_robots` | Evaluate robots.txt for Googlebot, bingbot and wildcard policy |
+| `inspect_ai_accessibility` | Evaluate robots.txt for selected AI crawler tokens |
+
+All network tools accept a `url` parameter. Robots tools evaluate the requested page path against the origin's `/robots.txt`. A non-200 response is reported as unknown, not as permission to crawl. These checks do not establish actual access or AI citations.
+
+Self-hosting: `python -m web_quality.http_server` binds to localhost by default. Network tools are disabled unless `MCP_ENABLE_URL_AUDIT=1`. Set `MCP_DENY_IPS` to operator-owned public IP addresses and configure independent outbound network restrictions before enabling them. Shared limits: public IPv4 HTTPS on port 443, validated redirects (max three), 500 KB body limit, two concurrent workers, 12-second worker timeout. No independent security audit has been completed.
 
 ## Limits and roadmap
 
-This is a static HTML preflight, not a crawler, a complete accessibility audit, or proof of indexing. It does not evaluate HTTP headers, robots.txt, rendered content, image bytes, URLs or actual crawler access. Future releases may add separately secured network and browser checks, hreflang, and expected-versus-actual publication validation.
+This is a static HTML preflight, not a crawler, a complete accessibility audit, or proof of indexing. Remote tools additionally observe selected headers and interpret robots.txt rules, but do not evaluate rendered content, image bytes, actual crawler access, or full protocol compliance. Future releases may add sitemap validation, hreflang and expected-versus-actual publication validation.
 
 Contributions and reproducible bug reports are welcome. Do not include private HTML or credentials in issues.
