@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "si-web-quality-toolkit"
+version = "0.1.0"
+description = "Deterministic HTML quality checks for developers and AI agents"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+[project.optional-dependencies]
+mcp = ["mcp>=1.9,<2"]
+[project.scripts]
+web-quality = "web_quality.__main__:main"
+web-quality-mcp = "web_quality.mcp_server:main"
+[project.urls]
+Homepage = "https://simpleinventions.tech"
+[tool.setuptools.packages.find]
+include = ["web_quality*"]
