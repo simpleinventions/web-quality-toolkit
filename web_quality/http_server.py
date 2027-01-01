@@ -27,12 +27,28 @@ def inspect_html(html: str, expect_indexable: bool = True, min_images: int = 0) 
 
 # Disabled by default until the operator validates network safety.
 if os.environ.get("MCP_ENABLE_URL_AUDIT") == "1":
-    from .url_audit import inspect_url as audit_url
+    from .url_audit import (inspect_url as audit_url, inspect_http_headers as audit_headers,
+                            inspect_robots as audit_robots, inspect_ai_accessibility as audit_ai)
 
     @mcp.tool()
     def inspect_url(url: str, expect_indexable: bool = True, min_images: int = 0) -> dict:
         """Fetch and audit a public HTTPS HTML page. Up to three validated redirects; no private addresses."""
         return audit_url(url, expect_indexable, min_images)
+
+    @mcp.tool()
+    def inspect_http_headers(url: str) -> dict:
+        """Observe selected HTTP response headers for a public HTTPS URL."""
+        return audit_headers(url)
+
+    @mcp.tool()
+    def inspect_robots(url: str) -> dict:
+        """Evaluate robots.txt policy for the requested URL path for search crawler tokens."""
+        return audit_robots(url)
+
+    @mcp.tool()
+    def inspect_ai_accessibility(url: str) -> dict:
+        """Evaluate robots.txt policy for selected AI crawler tokens. Does not verify actual crawler access."""
+        return audit_ai(url)
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request):
