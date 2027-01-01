@@ -1,12 +1,13 @@
-"""Bounded public HTTPS fetcher. No redirects, proxies, or private addresses."""
+"""Bounded public HTTPS fetcher. Limited redirects; no proxies or private addresses."""
 import http.client
 import ipaddress
+import os
 import re
 import socket
 import ssl
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
 from . import audit_html
 
 MAX_BYTES = 500_000
@@ -16,6 +17,9 @@ def public_ipv4(host):
     addresses = {item[4][0] for item in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)}
     if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).is_multicast for a in addresses):
         raise ValueError("Only public IPv4 destinations are allowed")
+    denied = {a.strip() for a in os.environ.get("MCP_DENY_IPS", "").split(",") if a.strip()}
+    if addresses & denied:
+        raise ValueError("Destination blocked by operator")
     return sorted(addresses)[0]
 
 def parse_url(url):
@@ -49,19 +53,39 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 def inspect_url(url, expect_indexable=True, min_images=0):
-    """Fetch one public HTTPS HTML page; do not follow redirects."""
-    host, path = parse_url(url)
+    """Fetch public HTTPS HTML with at most three validated redirects."""
+    parse_url(url)
     if not _slots.acquire(blocking=False):
         raise ValueError("URL inspection busy; retry later")
     conn = None
     try:
         deadline = time.monotonic() + 10
-        ip = public_ipv4(host)
-        conn = PinnedHTTPS(host, ip, 3)
-        conn.request("GET", path, headers={"User-Agent": "SI-Web-Quality/0.1", "Accept": "text/html", "Accept-Encoding": "identity", "Connection": "close"})
-        response = conn.getresponse()
+        redirects = []
+        current = url
+        for hop in range(4):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Fetch time budget exceeded")
+            host, path = parse_url(current)
+            ip = public_ipv4(host)
+            conn = PinnedHTTPS(host, ip, 3)
+            conn.request("GET", path, headers={"User-Agent": "SI-Web-Quality/0.1", "Accept": "text/html", "Accept-Encoding": "identity", "Connection": "close"})
+            response = conn.getresponse()
+            if response.status not in (301, 302, 303, 307, 308):
+                break
+            location = response.getheader("Location")
+            if not location or hop == 3:
+                return {"status": "not_audited", "http_status": response.status, "reason": "Missing redirect location or redirect limit reached", "redirect_count": len(redirects)}
+            # Reject control characters before urljoin can normalize them.
+            if any(ord(c) <= 32 or ord(c) == 127 for c in location):
+                raise ValueError("Invalid redirect location")
+            target = urljoin(current, location)
+            parse_url(target)
+            redirects.append(response.status)
+            conn.close()
+            conn = None
+            current = target
         if response.status != 200:
-            return {"status": "not_audited", "http_status": response.status, "reason": "Only HTTP 200 is audited; redirects are not followed"}
+            return {"status": "not_audited", "http_status": response.status, "reason": "Only HTTP 200 is audited", "redirect_count": len(redirects)}
         if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
             raise ValueError("Response is not HTML")
         if response.getheader("Content-Encoding", "identity").lower() != "identity":
@@ -84,6 +108,7 @@ def inspect_url(url, expect_indexable=True, min_images=0):
             raise ValueError("Unsupported HTML charset")
         audit = audit_html(data.decode(charset, errors="replace"), expect_indexable, min_images)
         audit["http_status"] = response.status
+        audit["redirect_count"] = len(redirects)
         audit["x_robots_tag"] = response.headers.get_all("X-Robots-Tag", [])
         audit["scope"] += "; fetched HTTPS HTML; X-Robots-Tag reported but not evaluated"
         return audit
